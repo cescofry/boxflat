@@ -297,6 +297,7 @@ class MyApp(Adw.Application):
         self._panels["Home"] = HomeSettings(self.switch_panel, self._dry_run, self._cm, self._hid_handler, self._version)
         self._panels["Base"] = BaseSettings(self.switch_panel, self._cm, self._hid_handler)
         self._panels["Dash"] = DashSettings(self.switch_panel, self._cm, self._hid_handler, self._settings)
+        self._panels["Telemetry"] = TelemetrySettings(self.switch_panel, self._cm, self._hid_handler, self._settings)
         self._panels["Wheel"] = WheelSettings(self.switch_panel, self._cm, self._hid_handler, self._settings)
         self._panels["Wheel Old"] = OldWheelSettings(self.switch_panel, self._cm, self._hid_handler, self._settings)
         self._panels["Pedals"] = PedalsSettings(self.switch_panel, self._cm, self._hid_handler)
@@ -323,6 +324,7 @@ class MyApp(Adw.Application):
         self._panels["Other"].active(1)
         self._panels["Presets"].active(1)
         self._panels["Generic Devices"].active(1)
+        self._panels["Telemetry"].active(1)
 
         if self._dry_run:
             print("Dry run")
