@@ -38,6 +38,12 @@ class TelemetryHandler(EventDispatcher):
         self._send_to_dash = True
         self._send_to_wheel = True
 
+        # Saved device modes to restore on stop
+        self._saved_dash_mode = None
+        self._saved_wheel_mode = None
+        self._saved_wheel_old_mode = None
+        self._devices_prepared = False
+
         self._register_events("rpm-update", "game-detected", "game-lost")
 
     @property
@@ -92,9 +98,11 @@ class TelemetryHandler(EventDispatcher):
             self._thread.join(timeout=2)
             self._thread = None
 
-        # Clear LEDs
+        # Clear LEDs and restore device modes
         self._send_bitmask(0)
+        self._restore_device_modes()
         self._last_bitmask = -1
+        self._devices_prepared = False
 
         if self._active_reader:
             self._active_reader.close()
@@ -102,12 +110,87 @@ class TelemetryHandler(EventDispatcher):
 
     def send_test_rpm(self, rpm: float, max_rpm: float):
         """Send a test RPM value to the wheel LEDs (for the test slider)."""
+        if not self._devices_prepared:
+            self._prepare_devices()
         bitmask = self._rpm_to_bitmask(rpm, max_rpm)
         self._send_bitmask(bitmask)
         self._dispatch("rpm-update", rpm, max_rpm, bitmask)
 
+    def stop_test(self):
+        """Stop test mode and restore device modes."""
+        self._send_bitmask(0)
+        self._restore_device_modes()
+        self._devices_prepared = False
+
+    def _prepare_devices(self):
+        """Set wheel/dash to telemetry mode so they accept bitmask commands."""
+        if self._cm is None or self._devices_prepared:
+            return
+
+        self._devices_prepared = True
+
+        if self._send_to_dash:
+            try:
+                # Save current mode, then set to telemetry (1)
+                self._saved_dash_mode = self._cm.get_setting(
+                    "dash-rpm-indicator-mode", exclusive=True)
+                self._cm.set_setting(1, "dash-rpm-indicator-mode", exclusive=True)
+            except Exception:
+                pass
+
+        if self._send_to_wheel:
+            # Try new wheel protocol
+            try:
+                self._saved_wheel_mode = self._cm.get_setting(
+                    "wheel-telemetry-mode", exclusive=True)
+                if self._saved_wheel_mode is not None:
+                    self._cm.set_setting(1, "wheel-telemetry-mode", exclusive=True)
+            except Exception:
+                pass
+
+            # Try old wheel protocol
+            try:
+                self._saved_wheel_old_mode = self._cm.get_setting(
+                    "wheel-rpm-indicator-mode", exclusive=True)
+                if self._saved_wheel_old_mode is not None:
+                    self._cm.set_setting(1, "wheel-rpm-indicator-mode", exclusive=True)
+            except Exception:
+                pass
+
+    def _restore_device_modes(self):
+        """Restore original device modes after telemetry stops."""
+        if self._cm is None:
+            return
+
+        if self._saved_dash_mode is not None:
+            try:
+                self._cm.set_setting(
+                    self._saved_dash_mode, "dash-rpm-indicator-mode", exclusive=True)
+            except Exception:
+                pass
+            self._saved_dash_mode = None
+
+        if self._saved_wheel_mode is not None:
+            try:
+                self._cm.set_setting(
+                    self._saved_wheel_mode, "wheel-telemetry-mode", exclusive=True)
+            except Exception:
+                pass
+            self._saved_wheel_mode = None
+
+        if self._saved_wheel_old_mode is not None:
+            try:
+                self._cm.set_setting(
+                    self._saved_wheel_old_mode, "wheel-rpm-indicator-mode", exclusive=True)
+            except Exception:
+                pass
+            self._saved_wheel_old_mode = None
+
     def _poll_loop(self, game_name: str = None):
         """Main telemetry polling loop."""
+        # Prepare devices (set telemetry mode)
+        self._prepare_devices()
+
         # Find the right reader
         if game_name:
             self._active_reader = self._find_reader_by_name(game_name)
@@ -204,7 +287,10 @@ class TelemetryHandler(EventDispatcher):
         return bitmask
 
     def _send_bitmask(self, bitmask: int):
-        """Send the LED bitmask to dash and/or wheel."""
+        """Send the LED bitmask to dash and/or wheel.
+
+        Sends to all supported protocols (old wheel, new wheel, dash).
+        """
         if self._cm is None:
             return
 
@@ -215,10 +301,17 @@ class TelemetryHandler(EventDispatcher):
                 pass
 
         if self._send_to_wheel:
+            # New wheel protocol (2-byte bitmask)
             try:
                 self._cm.set_setting(
                     [bitmask & 255, bitmask >> 8],
                     "wheel-send-rpm-telemetry"
                 )
+            except Exception:
+                pass
+
+            # Old wheel protocol (int bitmask)
+            try:
+                self._cm.set_setting(bitmask, "wheel-old-send-telemetry")
             except Exception:
                 pass

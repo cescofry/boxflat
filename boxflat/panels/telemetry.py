@@ -107,6 +107,9 @@ class TelemetrySettings(SettingsPanel):
         self._add_row(BoxflatButtonRow("RPM Sweep Test", "Sweep", "Runs through full RPM range"))
         self._current_row.subscribe(self._start_sweep_test)
 
+        self._add_row(BoxflatButtonRow("Stop Test / Clear LEDs", "Stop"))
+        self._current_row.subscribe(self._stop_test)
+
 
     def _on_mode_changed(self, mode: int):
         """Handle telemetry mode change: 0=Off, 1=Auto, 2=Manual."""
@@ -208,6 +211,11 @@ class TelemetrySettings(SettingsPanel):
         Thread(daemon=True, target=self._sweep_test).start()
 
 
+    def _stop_test(self, *args):
+        """Stop any running test and restore device modes."""
+        self._handler.stop_test()
+
+
     def _sweep_test(self):
         """Run a smooth RPM sweep from 0 to max and back."""
         max_rpm = self._test_max_rpm_slider.get_value() if self._test_max_rpm_slider else 8000
@@ -234,8 +242,8 @@ class TelemetrySettings(SettingsPanel):
                 self._test_rpm_slider.set_value(int(rpm))
             time.sleep(delay)
 
-        # Clear
-        self._handler.send_test_rpm(0, float(max_rpm))
+        # Clear and restore device modes
+        self._handler.stop_test()
 
 
     def shutdown(self, *args):

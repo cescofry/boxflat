@@ -313,13 +313,36 @@ class TelemetryReader:
 # ============================================================
 
 class ACReader(TelemetryReader):
-    """Assetto Corsa / ACC telemetry reader."""
+    """Assetto Corsa telemetry reader."""
 
     def __init__(self):
         super().__init__(
             "Assetto Corsa",
             ["/dev/shm/acpmf_physics", "/dev/shm/acpmf_static"],
-            ["acs.exe", "acc.exe", "acs", "assettocorsa", "acc"]
+            ["acs.exe", "acs", "assettocorsa"]
+        )
+
+    def read_rpm(self) -> tuple[float, float]:
+        rpm = self._read("/dev/shm/acpmf_physics", AC_RPM_OFFSET, "<i")
+        max_rpm = self._read("/dev/shm/acpmf_static", AC_MAXRPM_OFFSET, "<i")
+        if rpm is None:
+            rpm = 0.0
+        if max_rpm is None:
+            max_rpm = 0.0
+        return float(rpm), float(max_rpm)
+
+
+class ACCReader(TelemetryReader):
+    """Assetto Corsa Competizione telemetry reader.
+
+    Uses the same shared memory format as AC.
+    """
+
+    def __init__(self):
+        super().__init__(
+            "Assetto Corsa Competizione",
+            ["/dev/shm/acpmf_physics", "/dev/shm/acpmf_static"],
+            ["acc.exe", "acc", "AC2-Win64-Shipping.exe"]
         )
 
     def read_rpm(self) -> tuple[float, float]:
@@ -538,6 +561,7 @@ class R3EReader(TelemetryReader):
 
 ALL_READERS: list[type[TelemetryReader]] = [
     ACReader,
+    ACCReader,
     RF2Reader,
     LMUReader,
     PCars2Reader,
