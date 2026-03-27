@@ -30,6 +30,7 @@ class TelemetryHandler(EventDispatcher):
 
         self._active_reader: TelemetryReader = None
         self._poll_interval = 1.0 / 60.0  # 60Hz default
+        self._send_interval = 0.1  # Send to device every 100ms (10Hz)
 
         self._thresholds: list[int] = list(DEFAULT_THRESHOLDS)
         self._mode = 0  # 0 = percent, 1 = absolute RPM
@@ -43,6 +44,11 @@ class TelemetryHandler(EventDispatcher):
         self._saved_wheel_mode = None
         self._saved_wheel_old_mode = None
         self._devices_prepared = False
+
+        # Test mode keepalive
+        self._test_bitmask = 0
+        self._test_keepalive = Event()
+        self._test_thread: Thread = None
 
         self._register_events("rpm-update", "game-detected", "game-lost")
 
@@ -112,15 +118,39 @@ class TelemetryHandler(EventDispatcher):
         """Send a test RPM value to the wheel LEDs (for the test slider)."""
         if not self._devices_prepared:
             self._prepare_devices()
+            self._start_test_keepalive()
         bitmask = self._rpm_to_bitmask(rpm, max_rpm)
+        self._test_bitmask = bitmask
         self._send_bitmask(bitmask)
         self._dispatch("rpm-update", rpm, max_rpm, bitmask)
 
     def stop_test(self):
         """Stop test mode and restore device modes."""
+        self._stop_test_keepalive()
         self._send_bitmask(0)
         self._restore_device_modes()
         self._devices_prepared = False
+
+    def _start_test_keepalive(self):
+        """Start a thread that periodically resends the test bitmask to prevent device timeout."""
+        if self._test_keepalive.is_set():
+            return
+        self._test_keepalive.set()
+        self._test_thread = Thread(daemon=True, target=self._test_keepalive_loop)
+        self._test_thread.start()
+
+    def _stop_test_keepalive(self):
+        """Stop the test keepalive thread."""
+        self._test_keepalive.clear()
+        if self._test_thread:
+            self._test_thread.join(timeout=2)
+            self._test_thread = None
+
+    def _test_keepalive_loop(self):
+        """Resend the current test bitmask every 200ms to keep the device in telemetry mode."""
+        while self._test_keepalive.is_set():
+            self._send_bitmask(self._test_bitmask)
+            time.sleep(0.2)
 
     def _prepare_devices(self):
         """Set wheel/dash to telemetry mode so they accept bitmask commands."""
@@ -202,6 +232,7 @@ class TelemetryHandler(EventDispatcher):
 
         retry_interval = 2.0  # seconds between auto-detect retries
         last_detect_time = 0.0
+        last_send_time = 0.0
 
         while self._running.is_set():
             if self._active_reader is None:
@@ -220,9 +251,12 @@ class TelemetryHandler(EventDispatcher):
                 rpm, max_rpm = self._active_reader.read_rpm()
                 bitmask = self._rpm_to_bitmask(rpm, max_rpm)
 
-                if bitmask != self._last_bitmask:
+                now = time.monotonic()
+                # Send immediately on change, or periodically to keep device alive
+                if bitmask != self._last_bitmask or (now - last_send_time) >= self._send_interval:
                     self._send_bitmask(bitmask)
                     self._last_bitmask = bitmask
+                    last_send_time = now
 
                 self._dispatch("rpm-update", rpm, max_rpm, bitmask)
 
